@@ -6,7 +6,7 @@ let cachedChatId = null;
 let cachedConnectionId = null;
 
 const chatVaultModes = new Map();
-let lastKnownVaultMode = "strict";
+const DEFAULT_VAULT_MODE = "all";
 const memoryFoldersCache = new Map();
 
 const KNOWN_CHARACTER_IDS = {
@@ -191,12 +191,11 @@ async function getVaultMode(chatId, userId) {
       const val = (raw && typeof raw === "object") ? (raw.value ?? raw.data) : raw;
       if (val === "all" || val === "strict") {
         chatVaultModes.set(cId, val);
-        lastKnownVaultMode = val;
         return val;
       }
     } catch (e) { }
   }
-  return cId ? (chatVaultModes.get(cId) || lastKnownVaultMode) : lastKnownVaultMode;
+  return DEFAULT_VAULT_MODE;
 }
 
 async function setVaultMode(chatId, userId, targetMode) {
@@ -208,7 +207,6 @@ async function setVaultMode(chatId, userId, targetMode) {
     ? targetMode
     : (current === "all" ? "strict" : "all");
 
-  lastKnownVaultMode = nextMode;
   if (cId) {
     chatVaultModes.set(cId, nextMode);
     if (spindle.variables?.chat?.set) {
