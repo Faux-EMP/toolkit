@@ -395,6 +395,16 @@ function parseFolderMarkdown(mdText, fallbackName = "") {
   return { name, type, description, facts, foundFactsHeader: inFacts };
 }
 
+function makeFolderKey(folderName, scope = "shared", owner = null) {
+  const cleanName = String(folderName || "").toLowerCase().trim();
+  const s = String(scope || "shared").toLowerCase().trim();
+  if (s === "private" || s === "character" || s === "personal") {
+    const ownerNorm = normalizeCharAlias(owner || "Assistant");
+    return `private:${ownerNorm}:${cleanName}`;
+  }
+  return `shared:${cleanName}`;
+}
+
 async function pullEditsFromDatabanks(allFolders, uId) {
   if (!spindle.databanks?.list || !spindle.databanks?.documents?.list) return allFolders;
   let changed = false;
@@ -407,23 +417,40 @@ async function pullEditsFromDatabanks(allFolders, uId) {
       rawBanks = await spindle.databanks.list(uId);
     }
     const banks = Array.isArray(rawBanks) ? rawBanks : (rawBanks?.databanks || rawBanks?.data || []);
+    if (banks.length === 0) return allFolders;
+
     const archiveBanks = banks.filter(b => {
       const n = String(b?.name || "").toLowerCase().trim();
       return n === "archives" || n.endsWith("'s archive");
     });
 
     const docApi = spindle.databanks.documents;
+    const scannedBankPrefixes = new Set();
+    const seenKeysInBanks = new Set();
 
     for (const bank of archiveBanks) {
       const bankId = bank?.id || bank?.databankId;
       if (!bankId) continue;
 
+      const bankNameLower = String(bank?.name || "").toLowerCase().trim();
+      const isPrivateBank = bankNameLower.endsWith("'s archive");
+      const bankOwner = isPrivateBank ? bankNameLower.replace(/'s archive$/i, "").trim() : null;
+      const bankPrefix = isPrivateBank ? `private:${normalizeCharAlias(bankOwner)}:` : "shared:";
+
       let rawDocs = null;
       try {
-        rawDocs = await docApi.list(bankId, { limit: 100, userId: uId }, uId);
-      } catch (e2) {
-        rawDocs = await docApi.list(bankId, uId);
+        try {
+          rawDocs = await docApi.list(bankId, { limit: 100, userId: uId }, uId);
+        } catch (e2) {
+          rawDocs = await docApi.list(bankId, uId);
+        }
+      } catch (listErr) {
+        console.warn(`Databank list warning (${bank.name}):`, listErr.message);
+        continue;
       }
+      if (rawDocs === null || rawDocs === undefined) continue;
+
+      scannedBankPrefixes.add(bankPrefix);
       const docs = Array.isArray(rawDocs) ? rawDocs : (rawDocs?.data || rawDocs?.documents || []);
 
       for (const d of docs) {
@@ -431,8 +458,10 @@ async function pullEditsFromDatabanks(allFolders, uId) {
         if (!rawTitle) continue;
 
         const folderNameFromDoc = rawTitle.replace(/^\[.*?\]\s*/, "").replace(/\.md$/i, "").trim();
-        const key = folderNameFromDoc.toLowerCase();
-        if (!key) continue;
+        if (!folderNameFromDoc) continue;
+
+        const key = makeFolderKey(folderNameFromDoc, isPrivateBank ? "private" : "shared", bankOwner);
+        seenKeysInBanks.add(key);
 
         const mdText = await readDatabankDocText(docApi, bankId, d, uId);
         if (!mdText) continue;
@@ -460,6 +489,24 @@ async function pullEditsFromDatabanks(allFolders, uId) {
       }
     }
 
+    // Prune dossiers that were manually deleted in the Databank UI (only for successfully listed banks)
+    for (const [k, folder] of Object.entries(allFolders)) {
+      if (!folder) continue;
+      const customBank = String(folder.databank || "").toLowerCase().trim();
+      if (customBank && customBank !== "archives" && !customBank.endsWith("'s archive")) continue;
+
+      const expectedPrefix = (folder.scope === "private" || folder.scope === "character")
+        ? `private:${normalizeCharAlias(folder.owner || "Assistant")}:`
+        : "shared:";
+
+      if (scannedBankPrefixes.has(expectedPrefix) && !seenKeysInBanks.has(k)) {
+        delete allFolders[k];
+        memoryFoldersCache.delete(k);
+        changed = true;
+        console.log(`=== PRUNED DELETED DATABANK FOLDER: ${folder.name} (${k}) ===`);
+      }
+    }
+
     if (changed && spindle.variables?.global?.set) {
       await spindle.variables.global.set("toolkit_folders", JSON.stringify(allFolders), uId);
     }
@@ -472,6 +519,7 @@ async function pullEditsFromDatabanks(allFolders, uId) {
 
 async function getGlobalFolders(userId, syncFromBanks = true) {
   const uId = await ensureUserId(userId);
+  let migrated = false;
   if (spindle.variables?.global?.get) {
     try {
       const raw = await spindle.variables.global.get("toolkit_folders", uId);
@@ -482,15 +530,23 @@ async function getGlobalFolders(userId, syncFromBanks = true) {
       if (parsed && typeof parsed === "object") {
         memoryFoldersCache.clear();
         for (const [k, v] of Object.entries(parsed)) {
-          if (v && Array.isArray(v.facts)) {
+          if (!v || typeof v !== "object") continue;
+          if (Array.isArray(v.facts)) {
             v.facts = v.facts.map(cleanFactLine).filter(Boolean);
           }
-          memoryFoldersCache.set(k, v);
+          const canonicalKey = makeFolderKey(v.name || k, v.scope, v.owner);
+          if (canonicalKey !== k) migrated = true;
+          memoryFoldersCache.set(canonicalKey, v);
         }
       }
     } catch (e) { }
   }
   const allFolders = Object.fromEntries(memoryFoldersCache.entries());
+  if (migrated && spindle.variables?.global?.set) {
+    try {
+      await spindle.variables.global.set("toolkit_folders", JSON.stringify(allFolders), uId);
+    } catch (e) { }
+  }
   if (syncFromBanks) {
     return await pullEditsFromDatabanks(allFolders, uId);
   }
@@ -766,14 +822,25 @@ async function saveMemoryFolder({ chatId, userId, payload, folderName, folderTyp
     return null;
   }
 
-  const key = cleanName.toLowerCase();
   const allFolders = await getGlobalFolders(uId, true);
+  const privateKey = makeFolderKey(cleanName, "private", charInfo.name);
+  const sharedKey = makeFolderKey(cleanName, "shared");
+
+  let targetScope = "shared";
+  if (folderScope) {
+    const s = String(folderScope).toLowerCase().trim();
+    targetScope = (s === "private" || s === "character" || s === "personal") ? "private" : "shared";
+  } else if (allFolders[privateKey] && !allFolders[sharedKey]) {
+    targetScope = "private";
+  }
+
+  const key = targetScope === "private" ? privateKey : sharedKey;
   const existing = allFolders[key] || {
     name: cleanName,
     type: folderType || "topic",
-    scope: "shared",
-    owner: null,
-    ownerId: null,
+    scope: targetScope,
+    owner: targetScope === "private" ? charInfo.name : null,
+    ownerId: targetScope === "private" ? charInfo.id : null,
     databank: null,
     description: "",
     facts: [],
@@ -784,12 +851,9 @@ async function saveMemoryFolder({ chatId, userId, payload, folderName, folderTyp
   if (folderType) existing.type = folderType;
   if (description) existing.description = description;
   if (databankName) existing.databank = String(databankName).trim();
-  if (folderScope) {
-    const s = String(folderScope).toLowerCase().trim();
-    existing.scope = (s === "private" || s === "character" || s === "personal") ? "private" : "shared";
-    existing.owner = existing.scope === "private" ? charInfo.name : null;
-    existing.ownerId = existing.scope === "private" ? charInfo.id : null;
-  }
+  existing.scope = targetScope;
+  existing.owner = targetScope === "private" ? (existing.owner || charInfo.name) : null;
+  existing.ownerId = targetScope === "private" ? (existing.ownerId || charInfo.id) : null;
 
   const incomingFacts = Array.isArray(facts)
     ? facts
@@ -1878,12 +1942,24 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
     : vaultsToSearch.map(v => v.name).join(", "));
   results.unshift(`[Current Time: ${getCurrentTimeReadout()} | Vault Recall Mode: ${vaultMode.toUpperCase()} | Active Character: ${charInfo.name} | Accessible Archives: ${accessibleFolders.length} (+${rawFiles.length} Raw) | Searching Vaults (${vaultsToSearch.length}): ${vaultNames} | Active Interlinks: ${interlinkedChatIds.size}]`);
 
-    if (accessibleFolders.length > 0 && keywords.length > 0) {
-      const matchedFolders = accessibleFolders.filter(f =>
-        matchesKeywords(f.name, keywords) ||
-        matchesKeywords(f.description, keywords) ||
-        matchesKeywords(JSON.stringify(f.facts || []), keywords)
-      );
+    const STOP_WORDS = new Set([
+      "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
+      "which", "who", "how", "why", "did", "was", "were", "are", "have", "has", "had",
+      "not", "but", "you", "your", "our", "can", "will", "just", "like", "about", "into",
+      "chat", "vault", "vaults", "memory", "memories", "js", "py", "md",
+      "screenshot", "screenshots", "image", "images", "pic", "pics",
+      "picture", "pictures", "photo", "photos", "attachment", "attachments", "shown"
+    ]);
+    const filteredKws = keywords.filter(k => k.length >= 2 && !STOP_WORDS.has(k));
+    const activeSearchKws = filteredKws.length > 0 ? filteredKws : keywords;
+
+    if (accessibleFolders.length > 0 && activeSearchKws.length > 0) {
+      const minArchiveHits = activeSearchKws.length >= 2 ? 2 : 1;
+      const matchedFolders = accessibleFolders.filter(f => {
+        if (matchesKeywords(f.name, activeSearchKws)) return true;
+        const haystack = `${f.description || ""} ${JSON.stringify(f.facts || [])}`;
+        return countKeywordMatches(haystack, activeSearchKws) >= minArchiveHits;
+      });
       if (matchedFolders.length > 0) {
         results.push("=== ARCHIVES (Compiled Dossiers) ===\n" + JSON.stringify(matchedFolders.map(f => ({
           name: f.name,
@@ -1940,17 +2016,8 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
       }
     }
 
-    // Global Top-K & Token-Budgeted Vault Search
-    const STOP_WORDS = new Set([
-      "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
-      "which", "who", "how", "why", "did", "was", "were", "are", "have", "has", "had",
-      "not", "but", "you", "your", "our", "can", "will", "just", "like", "about", "into",
-      "chat", "vault", "vaults", "memory", "memories", "js", "py", "md",
-      "screenshot", "screenshots", "image", "images", "pic", "pics",
-      "picture", "pictures", "photo", "photos", "attachment", "attachments", "shown"
-    ]);
-    const vaultKeywords = keywords.filter(k => k.length >= 2 && !STOP_WORDS.has(k));
-    const activeVaultKws = vaultKeywords.length > 0 ? vaultKeywords : keywords;
+    // Global Top-K & Token-Budgeted Vault Search (with Vault + Chunk Recency Bias)
+    const activeVaultKws = activeSearchKws;
 
     const MAX_CHUNKS_PER_VAULT = 2;
     const MAX_GLOBAL_VAULT_CHUNKS = 6;
@@ -1960,6 +2027,8 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
     const vaultCandidates = [];
     const vaultMetaMap = new Map();
     let entitySectionsAdded = 0;
+    let latestAttachedForQuery = false;
+    const totalVaults = Math.max(1, vaultsToSearch.length);
 
     if (!onlyQueriedRawFile && activeVaultKws.length > 0) {
       for (let vIdx = 0; vIdx < vaultsToSearch.length; vIdx++) {
@@ -1969,6 +2038,7 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
         const vaultLabel = vaultTime ? `${v.name} | Snapshot: ${vaultTime}` : v.name;
         const vaultNameMatched = matchesKeywords(v.name, activeVaultKws);
         const isExplicitlyAttached = attachedVaults.some(av => av.id === v.id);
+        const vaultRecencyBoost = ((totalVaults - 1 - vIdx) / totalVaults) * 2.0;
         vaultMetaMap.set(v.id, {
         summary: v,
         fullVault,
@@ -1999,46 +2069,55 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
           const requestedChunkNums = [...query.matchAll(/\bchunks?\s*#?(\d+)/gi)].map(m => Number(m[1]));
           const perVaultLimit = vaultNameMatched ? 4 : MAX_CHUNKS_PER_VAULT;
           const minRequiredScore = activeVaultKws.length >= 2 ? 2 : 1;
+          const maxChunkOrder = Math.max(1, ...chunks.map(getChunkOrder));
           const scoredForVault = chunks
             .map(c => {
               const rawContent = String(c.content || c.text || "");
               const cIdx = Number(c.chunk_index ?? c.chunkIndex ?? c.index ?? c._arrIdx);
+              const orderVal = getChunkOrder(c);
+              const chunkRecencyBoost = Math.max(0, Math.min(1, orderVal / maxChunkOrder)) * 1.5;
               const chunkNumHit = vaultNameMatched && requestedChunkNums.includes(cIdx);
               const kwScore = countKeywordMatches(rawContent, activeVaultKws) + (chunkNumHit ? 20 : 0);
-              return { c, kwScore };
+              return { c, kwScore, orderVal, rankScore: kwScore + chunkRecencyBoost };
             })
             .filter(item => item.kwScore >= minRequiredScore)
-            .sort((a, b) => b.kwScore - a.kwScore)
+            .sort((a, b) => b.rankScore - a.rankScore || b.orderVal - a.orderVal)
             .slice(0, perVaultLimit);
 
-          // Only attach the latest chunk if explicitly attached OR this is the newest matching Vault
-          if ((isExplicitlyAttached || (vaultNameMatched && vIdx === 0)) && chunks.length > 0) {
+          // Attach the latest chunk if explicitly attached OR this is the newest matching Vault
+          const isNewestNamedVault = vaultNameMatched && !latestAttachedForQuery;
+          if ((isExplicitlyAttached || isNewestNamedVault) && chunks.length > 0) {
+            if (isNewestNamedVault) latestAttachedForQuery = true;
             const chronological = [...chunks].sort((a, b) => getChunkOrder(a) - getChunkOrder(b));
             const latestChunk = chronological[chronological.length - 1];
             if (latestChunk) {
               const lKey = latestChunk.id || latestChunk.chunk_id || latestChunk._arrIdx;
+              const lOrder = getChunkOrder(latestChunk);
               const existing = scoredForVault.find(x => (x.c.id || x.c.chunk_id || x.c._arrIdx) === lKey);
               if (existing) {
                 existing.c._latestTag = "LATEST IN VAULT";
-                existing.kwScore += 2;
+                existing.rankScore += 2;
               } else {
                 scoredForVault.push({
                   c: { ...latestChunk, _latestTag: "LATEST IN VAULT" },
-                  kwScore: minRequiredScore + 1
+                  kwScore: minRequiredScore + 1,
+                  orderVal: lOrder,
+                  rankScore: minRequiredScore + 2.5
                 });
               }
             }
           }
 
           for (const item of scoredForVault) {
-            const priorityBonus = (isExplicitlyAttached ? 3 : 0) + (vaultNameMatched ? 1 : 0);
+            const priorityBonus = (isExplicitlyAttached ? 3 : 0) + (vaultNameMatched ? 2 : 0) + vaultRecencyBoost;
             vaultCandidates.push({
               vaultId: v.id,
               vaultLabel,
               totalChunks: chunks.length,
               vaultOrder: vIdx,
+              chunkOrder: item.orderVal,
               chunk: item.c,
-              totalScore: item.kwScore + priorityBonus
+              totalScore: item.rankScore + priorityBonus
             });
           }
         }
@@ -2073,7 +2152,7 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
         return cleaned;
       };
 
-      vaultCandidates.sort((a, b) => b.totalScore - a.totalScore || a.vaultOrder - b.vaultOrder);
+      vaultCandidates.sort((a, b) => b.totalScore - a.totalScore || a.vaultOrder - b.vaultOrder || b.chunkOrder - a.chunkOrder);
       const selectedGlobal = vaultCandidates.slice(0, MAX_GLOBAL_VAULT_CHUNKS);
 
       const groupedByVault = new Map();
