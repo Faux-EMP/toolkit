@@ -1798,11 +1798,8 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
 
   if (payload.toolName !== "recall_memory") return;
 
-  if (globalThis._lastRecallDoneAt && Date.now() - globalThis._lastRecallDoneAt < 15000) {
-    return "[TOOLKIT RPM CIRCUIT BREAKER: Only 1 recall_memory call is allowed per turn to protect the 5 RPM proxy limit. Do NOT call another tool right now—reply to User immediately with what you have.]";
-  }
-
-  await new Promise(r => setTimeout(r, 2500));
+  // Gentle sequential buffer to ensure upstream proxy connection slots close cleanly
+  await new Promise(r => setTimeout(r, 2000));
 
   const query = String(payload.args?.query || "").trim();
   const requestedMode = String(payload.args?.vault_mode || "").trim().toLowerCase();
@@ -1819,9 +1816,8 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
   }
 
   if (query === "__time__") {
-  globalThis._lastRecallDoneAt = Date.now();
-  return `[Current Time: ${getCurrentTimeReadout()}]`;
-}
+    return `[Current Time: ${getCurrentTimeReadout()}]`;
+  }
 
   const charInfo = await getActiveCharacterInfo(chatId, userId, payload);
   const results = [];
@@ -2403,12 +2399,10 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
    }
   }
 
-    globalThis._lastRecallDoneAt = Date.now();
-    const rpmFooter = "\n\n[TOOLKIT RPM GUARD: 1 tool call used this turn (5 RPM limit). Do NOT chain another tool call in this turn—respond to User now.]";
     if (results.length <= 1) {
-      return `${results[0]}\nNo matching memories found for "${query}".${rpmFooter}`;
+      return `${results[0]}\nNo matching memories found for "${query}".`;
     }
-    return results.join("\n\n") + rpmFooter;
+    return results.join("\n\n");
   } catch (error) {
     console.error("Memory recall error:", error);
     return "Memory search encountered an error: " + error.message;
