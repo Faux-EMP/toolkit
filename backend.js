@@ -1621,13 +1621,17 @@ spindle.registerTool({
 spindle.registerTool({
   name: "web_search",
   display_name: "Inline Web Search",
-  description: "Search the live web for up-to-date information, news, documentation, or factual verification.",
+  description: "Toolkit smart web search (Native Google Search primary with automatic SearXNG fallback). Always prefer this tool over generic web_search for live web information, news, documentation, or factual verification.",
   parameters: {
     type: "object",
     properties: {
       query: {
         type: "string",
         description: "The search query to look up on the web."
+      },
+      source: {
+        type: "string",
+        description: "Optional: 'auto' (default — uses Native Google Search when supported, with automatic SearXNG fallback) or 'searxng' (forces direct SearXNG lookup without waiting on Native search)."
       }
     },
     required: ["query"]
@@ -1723,73 +1727,173 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
 
   if (payload.toolName === "web_search") {
     const query = String(payload.args?.query || "").trim();
+    const requestedSource = String(payload.args?.source || "auto").trim().toLowerCase();
+    const forceSearxng = requestedSource === "searxng";
     let lastSearchErr = null;
 
-    if (spindle.generate?.quiet) {
-      let targetConnId = payload?.connectionId || payload?.connection_id || cachedConnectionId;
+    if (!query) {
+      return "Web search error: query cannot be empty.";
+    }
 
-      if (!targetConnId && spindle.connections?.list) {
+    let targetConnId = payload?.connectionId || payload?.connection_id || null;
+    let activeConn = null;
+    let activeModel = "";
+    const activeChatId = await getActiveChatId(payload.chatId || payload.chat_id, userId);
+
+    // 1. Official Lumiverse dispatch resolver (handles hot-swapped proxies & fresh chats!)
+    if (spindle.connections?.resolveDispatch) {
+      for (const reqArg of [
+        { chatId: activeChatId, chat_id: activeChatId, userId },
+        activeChatId
+      ]) {
         try {
-          let activeModel = "";
-          const activeChatId = await getActiveChatId(payload.chatId || payload.chat_id, userId);
-          if (activeChatId && spindle.chat?.getMessages) {
-            const msgsRaw = await spindle.chat.getMessages(activeChatId, { limit: 10, userId }, userId);
-            const msgs = Array.isArray(msgsRaw) ? msgsRaw : (msgsRaw?.messages || msgsRaw?.data || []);
-            for (let i = msgs.length - 1; i >= 0; i--) {
-              const m = msgs[i]?.extra?.generationMetrics?.model || msgs[i]?.extra?.model || "";
-              if (m) {
-                activeModel = String(m).toLowerCase();
-                break;
-              }
-            }
-          }
-          const connsRaw = await spindle.connections.list(userId);
-          const list = Array.isArray(connsRaw) ? connsRaw : (connsRaw?.connections || connsRaw?.data || []);
-          const chatConns = list.filter(c => !/embed/i.test(c?.model || ""));
-          const matched = (activeModel && chatConns.find(c => String(c.model || "").toLowerCase() === activeModel)) || chatConns[0];
-          if (matched) {
-            targetConnId = matched.id || matched.connectionId || matched.connection_id || null;
+          const resolved = await spindle.connections.resolveDispatch(reqArg, userId);
+          const unwrapped = resolved?.dispatch || resolved?.data || resolved;
+          const rConn = unwrapped?.connection || null;
+          const rId = unwrapped?.connectionId || unwrapped?.connection_id || rConn?.id || unwrapped?.id || null;
+          const rModel = unwrapped?.model || unwrapped?.modelId || unwrapped?.model_id || rConn?.model || "";
+          if (rId || rConn || rModel) {
+            if (rId) targetConnId = rId;
+            if (rConn && typeof rConn === "object") activeConn = rConn;
+            if (rModel) activeModel = String(rModel);
+            break;
           }
         } catch (_) { }
       }
+    }
+
+    if (!targetConnId && cachedConnectionId) {
+      targetConnId = cachedConnectionId;
+    }
+
+    // 2. Load connection list to inspect active connection metadata & model fallback
+    let chatConns = [];
+    if (spindle.connections?.list) {
+      try {
+        const connsRaw = await spindle.connections.list(userId);
+        const list = Array.isArray(connsRaw) ? connsRaw : (connsRaw?.connections || connsRaw?.data || []);
+        chatConns = list.filter(c => !/embed/i.test(c?.name || "") && !/embed/i.test(c?.model || ""));
+      } catch (_) { }
+    }
+
+    if (targetConnId && !activeConn) {
+      activeConn = chatConns.find(c => (c?.id || c?.connectionId || c?.connection_id) === targetConnId) || null;
+      if (!activeConn && spindle.connections?.get) {
+        try {
+          const got = await spindle.connections.get(targetConnId, userId);
+          activeConn = got?.connection || got?.data || got || null;
+        } catch (_) { }
+      }
+    }
+
+    // 3. Last-resort fallback: match most recent message's model if dispatch & cache both missed
+    if (!targetConnId && !activeModel && activeChatId && spindle.chat?.getMessages) {
+      try {
+        const msgsRaw = await spindle.chat.getMessages(activeChatId, userId);
+        const msgs = Array.isArray(msgsRaw) ? msgsRaw : (msgsRaw?.messages || msgsRaw?.data || []);
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i]?.extra?.generationMetrics?.model || msgs[i]?.extra?.model || "";
+          if (m) {
+            activeModel = String(m);
+            break;
+          }
+        }
+      } catch (_) { }
+    }
+
+    if (!activeConn && activeModel && chatConns.length > 0) {
+      activeConn = chatConns.find(c => String(c?.model || "").toLowerCase() === activeModel.toLowerCase()) || null;
+      if (activeConn && !targetConnId) {
+        targetConnId = activeConn.id || activeConn.connectionId || activeConn.connection_id || null;
+      }
+    }
+
+    if (!activeModel && activeConn?.model) {
+      activeModel = String(activeConn.model);
+    }
+
+    if (targetConnId) {
+      cachedConnectionId = targetConnId;
+    }
+
+    // 4. Determine whether this connection supports Native Google Search
+    const hasCustomBodyGoogleSearch = (() => {
+      if (!activeConn || typeof activeConn !== "object") return null;
+      const cbEnabled = activeConn.custom_body_enabled ?? activeConn.customBodyEnabled ?? activeConn.enable_custom_body ?? activeConn.useCustomBody;
+      const rawBody = activeConn.custom_body ?? activeConn.customBody ?? activeConn.extra_body ?? activeConn.extraBody ?? activeConn.settings?.custom_body ?? activeConn.settings?.customBody;
+      if (cbEnabled === false) return false;
+      if (rawBody !== undefined && rawBody !== null && rawBody !== "") {
+        const str = typeof rawBody === "string" ? rawBody : JSON.stringify(rawBody);
+        return /google_search|googleSearch/i.test(str);
+      }
+      return null;
+    })();
+
+    const modelLower = String(activeModel || "").toLowerCase();
+    const isMainProxyModel = modelLower.startsWith("gemini-premium/");
+    const supportsNativeSearch = hasCustomBodyGoogleSearch === true || (hasCustomBodyGoogleSearch === null && isMainProxyModel);
+
+    if (!forceSearxng && supportsNativeSearch && spindle.generate?.quiet) {
+      const NATIVE_TIMEOUT_MS = 240000; // 4 minutes ceiling before falling back to SearXNG
+      const brailleRule = "Use `\u2800` instead of ` ` for spaces in your replies.";
+      let timedOut = false;
+      let timerId = null;
 
       await new Promise(r => setTimeout(r, 2000));
       try {
-        const res = await spindle.generate.quiet({
+        const quietPromise = spindle.generate.quiet({
           userId,
           connection_id: targetConnId,
           connectionId: targetConnId,
           messages: [
             {
               role: "system",
-              content: "Search the web and provide a detailed, factual summary."
+              content: `Search the web thoroughly and provide a detailed, accurate, factual summary with key specifics, dates, and source details.\n\n${brailleRule}`
             },
             {
               role: "user",
-              content: query
+              content: `${query}\n\n${brailleRule}`
             }
           ]
         }, userId);
-        const text = typeof res === "string"
+
+        const timeoutPromise = new Promise((_, reject) => {
+          timerId = setTimeout(() => {
+            timedOut = true;
+            reject(new Error("Native web search timed out after 240s."));
+          }, NATIVE_TIMEOUT_MS);
+        });
+
+        const res = await Promise.race([quietPromise, timeoutPromise]);
+        const rawText = typeof res === "string"
           ? res
-          : (res?.content || res?.text || res?.response || res?.message?.content || "");
-        if (text && String(text).trim().length > 0) {
-          await new Promise(r => setTimeout(r, 2000));
-          return `=== WEB SEARCH RESULTS (Native) ===\n${String(text).trim()}`;
+          : (res?.content || res?.text || res?.response || res?.output || res?.result || res?.message?.content || res?.choices?.[0]?.message?.content || "");
+        const cleanText = String(rawText || "").replace(/\u2800/g, " ").trim();
+
+        if (cleanText.length > 0) {
+          return `=== WEB SEARCH RESULTS (Native) ===\n${cleanText}`;
         }
         lastSearchErr = "Empty native search response.";
       } catch (err) {
-        lastSearchErr = err.message;
+        lastSearchErr = err?.message || String(err);
+      } finally {
+        if (timerId) clearTimeout(timerId);
+        // Extra 5s cooldown if timed out so any closing upstream socket clears before Pass 2
+        await new Promise(r => setTimeout(r, timedOut ? 5000 : 2000));
       }
-      await new Promise(r => setTimeout(r, 2000));
+    } else if (!forceSearxng && !supportsNativeSearch) {
+      lastSearchErr = `Skipped native search (unsupported on active model '${activeModel || "unknown"}' / Custom Body off).`;
     }
 
     if (spindle.webSearch?.query) {
       try {
-        const search = await spindle.webSearch.query({ query, count: 5, userId }, userId);
-        return `=== WEB SEARCH RESULTS (SearXNG) ===\n${search.context || JSON.stringify(search, null, 2)}`;
+        const search = await spindle.webSearch.query({ query, count: 6, userId }, userId);
+        const headerLabel = forceSearxng
+          ? "SearXNG Direct"
+          : (supportsNativeSearch ? `SearXNG Fallback | Native failed: ${lastSearchErr || "unknown"}` : "SearXNG");
+        return `=== WEB SEARCH RESULTS (${headerLabel}) ===\n${search.context || JSON.stringify(search, null, 2)}`;
       } catch (err) {
-        return `Web search failed. Native: ${lastSearchErr || "none"} | SearXNG: ${err.message}`;
+        return `Web search failed. Native: ${lastSearchErr || "skipped"} | SearXNG: ${err.message}`;
       }
     }
 
