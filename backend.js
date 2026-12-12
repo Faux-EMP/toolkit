@@ -984,240 +984,240 @@ function getMsgTimestamp(m) {
 }
 
 function getMsgTimestampMs(m) {
- const raw = getMsgTimestamp(m);
- if (!raw) return 0;
- const num = Number(raw);
- if (!isNaN(num) && num > 0) return num < 1e11 ? num * 1000 : num;
- const parsed = Date.parse(String(raw));
- return isNaN(parsed) ? 0 : parsed;
+  const raw = getMsgTimestamp(m);
+  if (!raw) return 0;
+  const num = Number(raw);
+  if (!isNaN(num) && num > 0) return num < 1e11 ? num * 1000 : num;
+  const parsed = Date.parse(String(raw));
+  return isNaN(parsed) ? 0 : parsed;
 }
 
 function normalizeBridgeTitle(str) {
- return String(str || "")
-  .replace(/\s*[—–-]\s*[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\s*$/i, "")
-  .toLowerCase()
-  .replace(/\s+/g, " ")
-  .trim();
+  return String(str || "")
+    .replace(/\s*[—–-]\s*[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\s*$/i, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 async function listUserChatsSafe(userId) {
- if (!spindle.chats?.list) return [];
- try {
-  let raw = null;
+  if (!spindle.chats?.list) return [];
   try {
-   raw = await spindle.chats.list({ limit: 200, userId }, userId);
-  } catch (_) {
-   raw = await spindle.chats.list(userId);
+    let raw = null;
+    try {
+      raw = await spindle.chats.list({ limit: 200, userId }, userId);
+    } catch (_) {
+      raw = await spindle.chats.list(userId);
+    }
+    return Array.isArray(raw) ? raw : (raw?.chats || raw?.data || []);
+  } catch (err) {
+    console.warn("spindle.chats.list warning:", err.message);
+    return [];
   }
-  return Array.isArray(raw) ? raw : (raw?.chats || raw?.data || []);
- } catch (err) {
-  console.warn("spindle.chats.list warning:", err.message);
-  return [];
- }
 }
 
 function resolveVaultSourceChatId(vaultSummary, fullVault, allChats) {
- const vId = vaultSummary?.id || fullVault?.id;
- const directCandidates = [
-  fullVault?.source_chat_id,
-  fullVault?.sourceChatId,
-  fullVault?.chat_id,
-  fullVault?.chatId,
-  fullVault?.origin_chat_id,
-  fullVault?.originChatId,
-  fullVault?.metadata?.source_chat_id,
-  fullVault?.metadata?.sourceChatId,
-  fullVault?.metadata?.chat_id,
-  fullVault?.metadata?.chatId,
-  vaultSummary?.source_chat_id,
-  vaultSummary?.sourceChatId,
-  vaultSummary?.chat_id,
-  vaultSummary?.chatId
- ];
- for (const cand of directCandidates) {
-  if (typeof cand === "string" && cand.trim() && cand.trim() !== vId) {
-   return { chatId: cand.trim(), method: "metadata" };
+  const vId = vaultSummary?.id || fullVault?.id;
+  const directCandidates = [
+    fullVault?.source_chat_id,
+    fullVault?.sourceChatId,
+    fullVault?.chat_id,
+    fullVault?.chatId,
+    fullVault?.origin_chat_id,
+    fullVault?.originChatId,
+    fullVault?.metadata?.source_chat_id,
+    fullVault?.metadata?.sourceChatId,
+    fullVault?.metadata?.chat_id,
+    fullVault?.metadata?.chatId,
+    vaultSummary?.source_chat_id,
+    vaultSummary?.sourceChatId,
+    vaultSummary?.chat_id,
+    vaultSummary?.chatId
+  ];
+  for (const cand of directCandidates) {
+    if (typeof cand === "string" && cand.trim() && cand.trim() !== vId) {
+      return { chatId: cand.trim(), method: "metadata" };
+    }
   }
- }
 
- const vaultTitleNorm = normalizeBridgeTitle(fullVault?.name || vaultSummary?.name || "");
- if (!vaultTitleNorm || !Array.isArray(allChats) || allChats.length === 0) return null;
+  const vaultTitleNorm = normalizeBridgeTitle(fullVault?.name || vaultSummary?.name || "");
+  if (!vaultTitleNorm || !Array.isArray(allChats) || allChats.length === 0) return null;
 
- for (const ch of allChats) {
-  const cId = ch?.id || ch?.chat_id || ch?.chatId;
-  if (!cId) continue;
-  const cTitleNorm = normalizeBridgeTitle(ch?.title || ch?.name || "");
-  if (cTitleNorm && cTitleNorm === vaultTitleNorm) {
-   return { chatId: cId, method: "title-exact" };
+  for (const ch of allChats) {
+    const cId = ch?.id || ch?.chat_id || ch?.chatId;
+    if (!cId) continue;
+    const cTitleNorm = normalizeBridgeTitle(ch?.title || ch?.name || "");
+    if (cTitleNorm && cTitleNorm === vaultTitleNorm) {
+      return { chatId: cId, method: "title-exact" };
+    }
   }
- }
 
- let bestPartial = null;
- let bestDiff = Infinity;
- for (const ch of allChats) {
-  const cId = ch?.id || ch?.chat_id || ch?.chatId;
-  if (!cId) continue;
-  const cTitleNorm = normalizeBridgeTitle(ch?.title || ch?.name || "");
-  if (cTitleNorm.length < 5) continue;
-  if (vaultTitleNorm.includes(cTitleNorm) || cTitleNorm.includes(vaultTitleNorm)) {
-   const diff = Math.abs(vaultTitleNorm.length - cTitleNorm.length);
-   if (diff < bestDiff) {
-    bestDiff = diff;
-    bestPartial = { chatId: cId, method: "title-partial" };
-   }
+  let bestPartial = null;
+  let bestDiff = Infinity;
+  for (const ch of allChats) {
+    const cId = ch?.id || ch?.chat_id || ch?.chatId;
+    if (!cId) continue;
+    const cTitleNorm = normalizeBridgeTitle(ch?.title || ch?.name || "");
+    if (cTitleNorm.length < 5) continue;
+    if (vaultTitleNorm.includes(cTitleNorm) || cTitleNorm.includes(vaultTitleNorm)) {
+      const diff = Math.abs(vaultTitleNorm.length - cTitleNorm.length);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestPartial = { chatId: cId, method: "title-partial" };
+      }
+    }
   }
- }
- return bestPartial;
+  return bestPartial;
 }
 
 const IMAGE_NOISE_WORDS = new Set([
- "screenshot", "screenshots", "image", "images", "pic", "pics",
- "picture", "pictures", "photo", "photos", "attachment", "attachments", "shown"
+  "screenshot", "screenshots", "image", "images", "pic", "pics",
+  "picture", "pictures", "photo", "photos", "attachment", "attachments", "shown"
 ]);
 
 function compactBridgeText(text, maxChars = 0) {
- let cleaned = String(text || "");
- cleaned = cleaned.replace(/```([^\n]*)\n([\s\S]*?)```/g, (match, lang, body) => {
- if (body.length <= 250) return match;
- const preview = body.split(/\r?\n/).slice(0, 2).join("\n");
- return `\`\`\`${lang}\n${preview}\n...[code block omitted]...\n\`\`\``;
- });
- const fenceCount = (cleaned.match(/```/g) || []).length;
- if (fenceCount % 2 === 1) {
- const lastFenceIdx = cleaned.lastIndexOf("```");
- if (cleaned.length - lastFenceIdx > 300) {
- cleaned = `${cleaned.slice(0, lastFenceIdx + 120)}\n...[unclosed code block omitted]...`;
- }
- }
- if (maxChars > 0 && cleaned.length > maxChars) {
- cleaned = `${cleaned.slice(0, maxChars)}...[trimmed]`;
- }
- return cleaned;
+  let cleaned = String(text || "");
+  cleaned = cleaned.replace(/```([^\n]*)\n([\s\S]*?)```/g, (match, lang, body) => {
+    if (body.length <= 250) return match;
+    const preview = body.split(/\r?\n/).slice(0, 2).join("\n");
+    return `\`\`\`${lang}\n${preview}\n...[code block omitted]...\n\`\`\``;
+  });
+  const fenceCount = (cleaned.match(/```/g) || []).length;
+  if (fenceCount % 2 === 1) {
+    const lastFenceIdx = cleaned.lastIndexOf("```");
+    if (cleaned.length - lastFenceIdx > 300) {
+      cleaned = `${cleaned.slice(0, lastFenceIdx + 120)}\n...[unclosed code block omitted]...`;
+    }
+  }
+  if (maxChars > 0 && cleaned.length > maxChars) {
+    cleaned = `${cleaned.slice(0, maxChars)}...[trimmed]`;
+  }
+  return cleaned;
 }
 
 function collectMatchedChatMessages(chatMessages, query, keywords, isImgQuery, explicitUuid, imagesOnly = false, vaultTitleMatched = false) {
- if (!Array.isArray(chatMessages) || chatMessages.length === 0) return [];
- const scoredMsgs = [];
- const topicKws = (keywords || []).filter(k => k && !IMAGE_NOISE_WORDS.has(k));
+  if (!Array.isArray(chatMessages) || chatMessages.length === 0) return [];
+  const scoredMsgs = [];
+  const topicKws = (keywords || []).filter(k => k && !IMAGE_NOISE_WORDS.has(k));
 
- const buildMsgEntry = (m, idx, scoreVal, isLatestTail = false) => {
- const msgTime = formatTime(getMsgTimestamp(m)) || "";
- const rawMsgText = typeof m.content === "string" ? m.content : (m.mes || m.text || JSON.stringify(m.content || ""));
- const msgText = imagesOnly ? compactBridgeText(rawMsgText, 1000) : compactBridgeText(rawMsgText, 0);
- const attTag = formatAttachmentTags(m);
- const hasAtt = Boolean(attTag);
- const followUps = [];
+  const buildMsgEntry = (m, idx, scoreVal, isLatestTail = false) => {
+    const msgTime = formatTime(getMsgTimestamp(m)) || "";
+    const rawMsgText = typeof m.content === "string" ? m.content : (m.mes || m.text || JSON.stringify(m.content || ""));
+    const msgText = imagesOnly ? compactBridgeText(rawMsgText, 1000) : compactBridgeText(rawMsgText, 0);
+    const attTag = formatAttachmentTags(m);
+    const hasAtt = Boolean(attTag);
+    const followUps = [];
 
- if (hasAtt) {
- for (let offset = 1; offset <= 3; offset++) {
- const fMsg = chatMessages[idx + offset];
- if (!fMsg) break;
- const fRole = fMsg.role || fMsg.name || (fMsg.is_user ? "User" : "Assistant");
- const fTime = formatTime(getMsgTimestamp(fMsg)) || "";
- const rawFText = typeof fMsg.content === "string" ? fMsg.content : (fMsg.mes || fMsg.text || "");
- const fText = compactBridgeText(rawFText, imagesOnly ? 600 : 1500);
- followUps.push({ msgIdx: idx + offset, role: fRole, time: fTime, text: fText });
- if (fRole.toLowerCase().includes("assistant") || fMsg.is_user === false) break;
- }
- }
+    if (hasAtt) {
+      for (let offset = 1; offset <= 3; offset++) {
+        const fMsg = chatMessages[idx + offset];
+        if (!fMsg) break;
+        const fRole = fMsg.role || fMsg.name || (fMsg.is_user ? "User" : "Assistant");
+        const fTime = formatTime(getMsgTimestamp(fMsg)) || "";
+        const rawFText = typeof fMsg.content === "string" ? fMsg.content : (fMsg.mes || fMsg.text || "");
+        const fText = compactBridgeText(rawFText, imagesOnly ? 600 : 1500);
+        followUps.push({ msgIdx: idx + offset, role: fRole, time: fTime, text: fText });
+        if (fRole.toLowerCase().includes("assistant") || fMsg.is_user === false) break;
+      }
+    }
 
- const role = m.role || m.name || (m.is_user ? "User" : "Assistant");
- const latestPrefix = isLatestTail ? "LATEST | " : "";
- let formatted = `[${latestPrefix}Message #${idx} | Time: ${msgTime} | ${role}]${attTag ? ` ${attTag}` : ""}\n${msgText}`;
+    const role = m.role || m.name || (m.is_user ? "User" : "Assistant");
+    const latestPrefix = isLatestTail ? "LATEST | " : "";
+    let formatted = `[${latestPrefix}Message #${idx} | Time: ${msgTime} | ${role}]${attTag ? ` ${attTag}` : ""}\n${msgText}`;
 
- for (const f of followUps) {
- formatted += `\n ↳ [Paired #${f.msgIdx} | Time: ${f.time} | ${f.role}]\n${f.text}`;
- }
+    for (const f of followUps) {
+      formatted += `\n ↳ [Paired #${f.msgIdx} | Time: ${f.time} | ${f.role}]\n${f.text}`;
+    }
 
- return {
- idx,
- score: scoreVal,
- timestampMs: getMsgTimestampMs(m),
- formatted,
- attIds: extractAttachmentIds(m),
- rawText: msgText
- };
- };
+    return {
+      idx,
+      score: scoreVal,
+      timestampMs: getMsgTimestampMs(m),
+      formatted,
+      attIds: extractAttachmentIds(m),
+      rawText: msgText
+    };
+  };
 
- chatMessages.forEach((m, idx) => {
- const attTag = formatAttachmentTags(m);
- const hasAtt = Boolean(attTag);
- if (imagesOnly && !hasAtt) return;
+  chatMessages.forEach((m, idx) => {
+    const attTag = formatAttachmentTags(m);
+    const hasAtt = Boolean(attTag);
+    if (imagesOnly && !hasAtt) return;
 
- const attIds = extractAttachmentIds(m);
- const uuidHit = Boolean(explicitUuid && attIds.some(id => id.toLowerCase() === explicitUuid));
- const msgTime = formatTime(getMsgTimestamp(m)) || "";
- const msgText = compactBridgeText(
- typeof m.content === "string" ? m.content : (m.mes || m.text || JSON.stringify(m.content || "")),
- 0
- );
+    const attIds = extractAttachmentIds(m);
+    const uuidHit = Boolean(explicitUuid && attIds.some(id => id.toLowerCase() === explicitUuid));
+    const msgTime = formatTime(getMsgTimestamp(m)) || "";
+    const msgText = compactBridgeText(
+      typeof m.content === "string" ? m.content : (m.mes || m.text || JSON.stringify(m.content || "")),
+      0
+    );
 
- let followUpTextCombined = "";
- if (hasAtt) {
- for (let offset = 1; offset <= 3; offset++) {
- const fMsg = chatMessages[idx + offset];
- if (!fMsg) break;
- const fRole = fMsg.role || fMsg.name || (fMsg.is_user ? "User" : "Assistant");
- const rawFText = typeof fMsg.content === "string" ? fMsg.content : (fMsg.mes || fMsg.text || "");
- followUpTextCombined += " " + compactBridgeText(rawFText, 0);
- if (fRole.toLowerCase().includes("assistant") || fMsg.is_user === false) break;
- }
- }
+    let followUpTextCombined = "";
+    if (hasAtt) {
+      for (let offset = 1; offset <= 3; offset++) {
+        const fMsg = chatMessages[idx + offset];
+        if (!fMsg) break;
+        const fRole = fMsg.role || fMsg.name || (fMsg.is_user ? "User" : "Assistant");
+        const rawFText = typeof fMsg.content === "string" ? fMsg.content : (fMsg.mes || fMsg.text || "");
+        followUpTextCombined += " " + compactBridgeText(rawFText, 0);
+        if (fRole.toLowerCase().includes("assistant") || fMsg.is_user === false) break;
+      }
+    }
 
- const combined = `${msgTime} ${attTag} ${msgText} ${followUpTextCombined}`;
- const activeKws = topicKws.length > 0 ? topicKws : keywords;
- const topicHits = countKeywordMatches(combined, activeKws);
+    const combined = `${msgTime} ${attTag} ${msgText} ${followUpTextCombined}`;
+    const activeKws = topicKws.length > 0 ? topicKws : keywords;
+    const topicHits = countKeywordMatches(combined, activeKws);
 
- let score = 0;
- let passed = false;
+    let score = 0;
+    let passed = false;
 
- if (uuidHit) {
- score = 100 + topicHits;
- passed = true;
- } else if (imagesOnly) {
- if (topicKws.length === 0) {
- score = 1;
- passed = true;
- } else if (topicHits > 0) {
- score = topicHits * 3 + (vaultTitleMatched ? 2 : 0);
- passed = true;
- } else if (vaultTitleMatched) {
- score = 1;
- passed = true;
- }
- } else {
- score = topicHits;
- if (isImgQuery && hasAtt) {
- score = topicHits > 0 ? (topicHits * 3 + 2) : 1;
- passed = true;
- } else {
- const minRequired = hasAtt ? 1 : (activeKws.length <= 4 ? Math.max(1, activeKws.length - 1) : Math.max(2, activeKws.length - 2));
- passed = score >= minRequired;
- }
- }
+    if (uuidHit) {
+      score = 100 + topicHits;
+      passed = true;
+    } else if (imagesOnly) {
+      if (topicKws.length === 0) {
+        score = 1;
+        passed = true;
+      } else if (topicHits > 0) {
+        score = topicHits * 3 + (vaultTitleMatched ? 2 : 0);
+        passed = true;
+      } else if (vaultTitleMatched) {
+        score = 1;
+        passed = true;
+      }
+    } else {
+      score = topicHits;
+      if (isImgQuery && hasAtt) {
+        score = topicHits > 0 ? (topicHits * 3 + 2) : 1;
+        passed = true;
+      } else {
+        const minRequired = hasAtt ? 1 : (activeKws.length <= 4 ? Math.max(1, activeKws.length - 1) : Math.max(2, activeKws.length - 2));
+        passed = score >= minRequired;
+      }
+    }
 
- if (passed) {
- scoredMsgs.push(buildMsgEntry(m, idx, score, false));
- }
- });
+    if (passed) {
+      scoredMsgs.push(buildMsgEntry(m, idx, score, false));
+    }
+  });
 
- if (scoredMsgs.length === 0) return [];
+  if (scoredMsgs.length === 0) return [];
 
- // Highest score first; NEWEST message wins ties!
- scoredMsgs.sort((a, b) => b.score - a.score || b.idx - a.idx);
- const topItems = scoredMsgs.slice(0, imagesOnly ? 3 : 5);
+  // Highest score first; NEWEST message wins ties!
+  scoredMsgs.sort((a, b) => b.score - a.score || b.idx - a.idx);
+  const topItems = scoredMsgs.slice(0, imagesOnly ? 3 : 5);
 
- if (!imagesOnly) {
- const tailStart = Math.max(0, chatMessages.length - 2);
- for (let tIdx = tailStart; tIdx < chatMessages.length; tIdx++) {
- if (!topItems.some(item => item.idx === tIdx)) {
- topItems.push(buildMsgEntry(chatMessages[tIdx], tIdx, 0, true));
- }
- }
- }
+  if (!imagesOnly) {
+    const tailStart = Math.max(0, chatMessages.length - 2);
+    for (let tIdx = tailStart; tIdx < chatMessages.length; tIdx++) {
+      if (!topItems.some(item => item.idx === tIdx)) {
+        topItems.push(buildMsgEntry(chatMessages[tIdx], tIdx, 0, true));
+      }
+    }
+  }
 
- topItems.sort((a, b) => a.idx - b.idx);
- return topItems;
+  topItems.sort((a, b) => a.idx - b.idx);
+  return topItems;
 }
 
 function getChunkStartIdx(c) {
@@ -1887,11 +1887,27 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
 
     if (spindle.webSearch?.query) {
       try {
-        const search = await spindle.webSearch.query({ query, count: 6, userId }, userId);
+        const search = await spindle.webSearch.query({ query, count: 5, userId }, userId);
         const headerLabel = forceSearxng
           ? "SearXNG Direct"
           : (supportsNativeSearch ? `SearXNG Fallback | Native failed: ${lastSearchErr || "unknown"}` : "SearXNG");
-        return `=== WEB SEARCH RESULTS (${headerLabel}) ===\n${search.context || JSON.stringify(search, null, 2)}`;
+
+        let formatted = "";
+        const rawList = Array.isArray(search?.results) ? search.results : (Array.isArray(search) ? search : []);
+        if (rawList.length > 0) {
+          formatted = rawList.slice(0, 5).map((r, idx) => {
+            const title = r.title || r.name || "Untitled";
+            const url = r.url || r.link || "";
+            const snippet = String(r.content || r.snippet || r.body || "").replace(/\s+/g, " ").trim().slice(0, 250);
+            return `[${idx + 1}] ${title}\nURL: ${url}\n${snippet}`;
+          }).join("\n\n");
+        } else if (typeof search?.context === "string" && search.context.trim()) {
+          formatted = search.context.trim().slice(0, 2000);
+        } else {
+          formatted = JSON.stringify(search).slice(0, 1000);
+        }
+
+        return `=== WEB SEARCH RESULTS (${headerLabel}) ===\n${formatted}`;
       } catch (err) {
         return `Web search failed. Native: ${lastSearchErr || "skipped"} | SearXNG: ${err.message}`;
       }
@@ -2034,13 +2050,13 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
       }
     }
 
-  const vaultsToSearch = vaultMode === "all" ? (allVaults || []) : attachedVaults;
-  const vaultNames = vaultsToSearch.length === 0
-   ? "None"
-   : (vaultMode === "all" && vaultsToSearch.length > 6
-    ? `${vaultsToSearch.slice(0, 3).map(v => v.name).join(", ")} (+${vaultsToSearch.length - 3} more)`
-    : vaultsToSearch.map(v => v.name).join(", "));
-  results.unshift(`[Current Time: ${getCurrentTimeReadout()} | Vault Recall Mode: ${vaultMode.toUpperCase()} | Active Character: ${charInfo.name} | Accessible Archives: ${accessibleFolders.length} (+${rawFiles.length} Raw) | Searching Vaults (${vaultsToSearch.length}): ${vaultNames} | Active Interlinks: ${interlinkedChatIds.size}]`);
+    const vaultsToSearch = vaultMode === "all" ? (allVaults || []) : attachedVaults;
+    const vaultNames = vaultsToSearch.length === 0
+      ? "None"
+      : (vaultMode === "all" && vaultsToSearch.length > 6
+        ? `${vaultsToSearch.slice(0, 3).map(v => v.name).join(", ")} (+${vaultsToSearch.length - 3} more)`
+        : vaultsToSearch.map(v => v.name).join(", "));
+    results.unshift(`[Current Time: ${getCurrentTimeReadout()} | Vault Recall Mode: ${vaultMode.toUpperCase()} | Active Character: ${charInfo.name} | Accessible Archives: ${accessibleFolders.length} (+${rawFiles.length} Raw) | Searching Vaults (${vaultsToSearch.length}): ${vaultNames} | Active Interlinks: ${interlinkedChatIds.size}]`);
 
     const STOP_WORDS = new Set([
       "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
@@ -2140,12 +2156,12 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
         const isExplicitlyAttached = attachedVaults.some(av => av.id === v.id);
         const vaultRecencyBoost = ((totalVaults - 1 - vIdx) / totalVaults) * 2.0;
         vaultMetaMap.set(v.id, {
-        summary: v,
-        fullVault,
-        vaultLabel,
-        vaultOrder: vIdx,
-        vaultNameMatched,
-        isExplicitlyAttached
+          summary: v,
+          fullVault,
+          vaultLabel,
+          vaultOrder: vIdx,
+          vaultNameMatched,
+          isExplicitlyAttached
         });
 
         if (entitySectionsAdded < 2) {
@@ -2288,220 +2304,220 @@ spindle.on("TOOL_INVOCATION", async (payload, eventUserId) => {
       }
     }
 
-  const isImgQuery = /\b(screenshot|screenshots|image|images|pic|pics|picture|pictures|photo|attachment|attachments|shown|screen|hud)\b/i.test(query);
-  const uuidMatch = String(query || "").match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-  const explicitUuid = uuidMatch ? uuidMatch[0].toLowerCase() : null;
-  const messageSectionsToRender = [];
+    const isImgQuery = /\b(screenshot|screenshots|image|images|pic|pics|picture|pictures|photo|attachment|attachments|shown|screen|hud)\b/i.test(query);
+    const uuidMatch = String(query || "").match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const explicitUuid = uuidMatch ? uuidMatch[0].toLowerCase() : null;
+    const messageSectionsToRender = [];
 
-  for (const linkedChatId of interlinkedChatIds) {
-   if (keywords.length === 0) break;
-   if (spindle.memories?.entities?.list) {
-    const linkedEntities = await spindle.memories.entities.list(linkedChatId, {
-     activeOnly: false,
-     userId
-    });
-    const matchedEntities = (linkedEntities || [])
-     .filter(isUsefulEntity)
-     .filter(e => matchesKeywords(e.name, keywords) || matchesKeywords(JSON.stringify(e.facts || []), keywords) || matchesKeywords(e.description, keywords))
-     .map(cleanEntity);
+    for (const linkedChatId of interlinkedChatIds) {
+      if (keywords.length === 0) break;
+      if (spindle.memories?.entities?.list) {
+        const linkedEntities = await spindle.memories.entities.list(linkedChatId, {
+          activeOnly: false,
+          userId
+        });
+        const matchedEntities = (linkedEntities || [])
+          .filter(isUsefulEntity)
+          .filter(e => matchesKeywords(e.name, keywords) || matchesKeywords(JSON.stringify(e.facts || []), keywords) || matchesKeywords(e.description, keywords))
+          .map(cleanEntity);
 
-    if (matchedEntities.length > 0) {
-     results.push(`=== INTERLINKED CHAT ENTITIES (Chat: ${linkedChatId}) ===\n` + JSON.stringify(matchedEntities, null, 2));
-    }
-   }
+        if (matchedEntities.length > 0) {
+          results.push(`=== INTERLINKED CHAT ENTITIES (Chat: ${linkedChatId}) ===\n` + JSON.stringify(matchedEntities, null, 2));
+        }
+      }
 
-   let chatMessages = [];
-   if (spindle.chat?.getMessages) {
-    try {
-     const rawMsgs = await spindle.chat.getMessages(linkedChatId, userId);
-     chatMessages = Array.isArray(rawMsgs) ? rawMsgs : (rawMsgs?.messages || rawMsgs?.data || []);
-    } catch (err) {
-     console.warn("spindle.chat.getMessages failed:", err.message);
-    }
-   }
+      let chatMessages = [];
+      if (spindle.chat?.getMessages) {
+        try {
+          const rawMsgs = await spindle.chat.getMessages(linkedChatId, userId);
+          chatMessages = Array.isArray(rawMsgs) ? rawMsgs : (rawMsgs?.messages || rawMsgs?.data || []);
+        } catch (err) {
+          console.warn("spindle.chat.getMessages failed:", err.message);
+        }
+      }
 
-   if (chatMessages.length > 0) {
-    const topItems = collectMatchedChatMessages(chatMessages, query, keywords, isImgQuery, explicitUuid, false);
-    if (topItems.length > 0) {
-     messageSectionsToRender.push({
-      header: `=== INTERLINKED MESSAGES (Chat: ${linkedChatId} | Total: ${chatMessages.length}) ===`,
-      items: topItems,
-      priorityBonus: 2
-     });
-    }
-   }
+      if (chatMessages.length > 0) {
+        const topItems = collectMatchedChatMessages(chatMessages, query, keywords, isImgQuery, explicitUuid, false);
+        if (topItems.length > 0) {
+          messageSectionsToRender.push({
+            header: `=== INTERLINKED MESSAGES (Chat: ${linkedChatId} | Total: ${chatMessages.length}) ===`,
+            items: topItems,
+            priorityBonus: 2
+          });
+        }
+      }
 
-   if (spindle.memories?.chatMemory?.listChunks) {
-    const rawChunks = await spindle.memories.chatMemory.listChunks(linkedChatId, userId);
-    const chatChunks = (Array.isArray(rawChunks) ? rawChunks : (rawChunks?.chunks || [])).map((c, idx) => ({ ...c, _arrIdx: idx }));
-    const enrichedChunks = chatChunks.map(c => {
-     const startIdx = getChunkStartIdx(c) ?? c.start_index ?? c.start_message_index;
-     const realMsg = (startIdx !== undefined && chatMessages[startIdx]) ? chatMessages[startIdx] : null;
-     const realTime = getMsgTimestamp(realMsg);
-     return realTime ? { ...c, timestamp: realTime } : c;
-    });
+      if (spindle.memories?.chatMemory?.listChunks) {
+        const rawChunks = await spindle.memories.chatMemory.listChunks(linkedChatId, userId);
+        const chatChunks = (Array.isArray(rawChunks) ? rawChunks : (rawChunks?.chunks || [])).map((c, idx) => ({ ...c, _arrIdx: idx }));
+        const enrichedChunks = chatChunks.map(c => {
+          const startIdx = getChunkStartIdx(c) ?? c.start_index ?? c.start_message_index;
+          const realMsg = (startIdx !== undefined && chatMessages[startIdx]) ? chatMessages[startIdx] : null;
+          const realTime = getMsgTimestamp(realMsg);
+          return realTime ? { ...c, timestamp: realTime } : c;
+        });
 
-    const matchedChunks = enrichedChunks
-     .map(c => {
-      const timeStr = formatTime(c.timestamp || c.timeRange || c.created_at || c.createdAt || c.updatedAt) || "";
-      const score = countKeywordMatches(`${timeStr} ${c.content || c.text || ""}`, keywords);
-      return { c, score };
-     })
-     .filter(item => item.score > 0)
-     .sort((a, b) => b.score - a.score)
-     .slice(0, 5)
-     .map(item => item.c);
+        const matchedChunks = enrichedChunks
+          .map(c => {
+            const timeStr = formatTime(c.timestamp || c.timeRange || c.created_at || c.createdAt || c.updatedAt) || "";
+            const score = countKeywordMatches(`${timeStr} ${c.content || c.text || ""}`, keywords);
+            return { c, score };
+          })
+          .filter(item => item.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 5)
+          .map(item => item.c);
 
-    if (matchedChunks.length > 0 && enrichedChunks.length > 0) {
-     const chronological = [...enrichedChunks].sort((a, b) => getChunkOrder(a) - getChunkOrder(b));
-     const tailChunk = chronological[chronological.length - 1];
-     if (tailChunk && !matchedChunks.some(mc => (mc.id || mc._arrIdx) === (tailChunk.id || tailChunk._arrIdx))) {
-      matchedChunks.push({ ...tailChunk, _latestTag: "LATEST CHUNK" });
-     }
-     const formattedChunks = formatAndSortChunks(matchedChunks);
-     results.push(`=== INTERLINKED CHAT CHUNKS (Chat: ${linkedChatId}) ===\n` + formattedChunks.join("\n---\n"));
-    }
-   }
-  }
-
-  // Auto-Bridge matched Vaults -> original source chat IDs for screenshot/Vision OCR recall
-  if (!onlyQueriedRawFile && (!matchedRawFile || explicitUuid) && (isImgQuery || explicitUuid) && vaultsToSearch.length > 0 && spindle.chat?.getMessages) {
-   const candidateVaultIds = [];
-   const addCand = (id) => {
-    if (id && vaultMetaMap.has(id) && !candidateVaultIds.includes(id)) candidateVaultIds.push(id);
-   };
-
-   for (const vc of vaultCandidates.slice(0, MAX_GLOBAL_VAULT_CHUNKS)) addCand(vc.vaultId);
-   for (const [id, meta] of vaultMetaMap.entries()) {
-    if (meta.vaultNameMatched) addCand(id);
-   }
-   for (const [id, meta] of vaultMetaMap.entries()) {
-    if (meta.isExplicitlyAttached) addCand(id);
-   }
-   if (candidateVaultIds.length === 0) {
-    for (const v of vaultsToSearch.slice(0, 3)) addCand(v.id);
-   }
-
-   const bridgedChatIds = new Set();
-   let cachedChatsList = null;
-   let bridgedCount = 0;
-   let bridgeAttempts = 0;
-   const imgKws = activeVaultKws.length > 0 ? activeVaultKws : keywords;
-
-   for (const vId of candidateVaultIds) {
-    if (bridgedCount >= 3 || bridgeAttempts >= 6) break;
-    const meta = vaultMetaMap.get(vId);
-    if (!meta) continue;
-
-    let bridge = resolveVaultSourceChatId(meta.summary, meta.fullVault, []);
-    if (!bridge) {
-     if (cachedChatsList === null) cachedChatsList = await listUserChatsSafe(userId);
-     bridge = resolveVaultSourceChatId(meta.summary, meta.fullVault, cachedChatsList);
-    }
-    if (!bridge?.chatId || bridge.chatId === chatId || interlinkedChatIds.has(bridge.chatId) || bridgedChatIds.has(bridge.chatId)) continue;
-
-    bridgedChatIds.add(bridge.chatId);
-    bridgeAttempts++;
-
-    let chatMessages = [];
-    try {
-     const rawMsgs = await spindle.chat.getMessages(bridge.chatId, userId);
-     chatMessages = Array.isArray(rawMsgs) ? rawMsgs : (rawMsgs?.messages || rawMsgs?.data || []);
-    } catch (err) {
-     console.warn("Vault-bridge getMessages failed:", err.message);
-     continue;
+        if (matchedChunks.length > 0 && enrichedChunks.length > 0) {
+          const chronological = [...enrichedChunks].sort((a, b) => getChunkOrder(a) - getChunkOrder(b));
+          const tailChunk = chronological[chronological.length - 1];
+          if (tailChunk && !matchedChunks.some(mc => (mc.id || mc._arrIdx) === (tailChunk.id || tailChunk._arrIdx))) {
+            matchedChunks.push({ ...tailChunk, _latestTag: "LATEST CHUNK" });
+          }
+          const formattedChunks = formatAndSortChunks(matchedChunks);
+          results.push(`=== INTERLINKED CHAT CHUNKS (Chat: ${linkedChatId}) ===\n` + formattedChunks.join("\n---\n"));
+        }
+      }
     }
 
-    const topItems = collectMatchedChatMessages(chatMessages, query, imgKws, isImgQuery, explicitUuid, true, meta.vaultNameMatched);
-    if (topItems.length > 0) {
-     bridgedCount++;
-     const hasChunkHit = vaultCandidates.some(vc => vc.vaultId === vId);
-     messageSectionsToRender.push({
-      header: `=== VAULT-BRIDGED IMAGES (${meta.vaultLabel} -> Chat: ${bridge.chatId} via ${bridge.method}) ===`,
-      items: topItems,
-      priorityBonus: (meta.vaultNameMatched ? 2 : 0) + (hasChunkHit ? 2 : 0)
-     });
-    }
-   }
-  }
-
-  // Global Vision OCR prioritization: at most 1 live scan per turn (UUID > Score > Newest)
-  if (messageSectionsToRender.length > 0 || explicitUuid) {
-   const visionCache = await getVisionCacheMap(userId);
-   let bestLiveTarget = null;
-
-   for (const sec of messageSectionsToRender) {
-    for (const item of sec.items) {
-     for (const imgId of (item.attIds || [])) {
-      if (visionCache[imgId]) continue;
-      const isExactUuid = Boolean(explicitUuid && imgId.toLowerCase() === explicitUuid);
-      if (!isImgQuery && !isExactUuid) continue;
-
-      const cand = {
-       imgId,
-       rawText: item.rawText,
-       isExactUuid,
-       score: item.score + (sec.priorityBonus || 0),
-       timestampMs: item.timestampMs || 0,
-       idx: item.idx
+    // Auto-Bridge matched Vaults -> original source chat IDs for screenshot/Vision OCR recall
+    if (!onlyQueriedRawFile && (!matchedRawFile || explicitUuid) && (isImgQuery || explicitUuid) && vaultsToSearch.length > 0 && spindle.chat?.getMessages) {
+      const candidateVaultIds = [];
+      const addCand = (id) => {
+        if (id && vaultMetaMap.has(id) && !candidateVaultIds.includes(id)) candidateVaultIds.push(id);
       };
 
-      if (
-       !bestLiveTarget ||
-       (cand.isExactUuid && !bestLiveTarget.isExactUuid) ||
-       (cand.isExactUuid === bestLiveTarget.isExactUuid && (
-        cand.score > bestLiveTarget.score ||
-        (cand.score === bestLiveTarget.score && (
-         cand.timestampMs > bestLiveTarget.timestampMs ||
-         (cand.timestampMs === bestLiveTarget.timestampMs && cand.idx > bestLiveTarget.idx)
-        ))
-       ))
-      ) {
-       bestLiveTarget = cand;
+      for (const vc of vaultCandidates.slice(0, MAX_GLOBAL_VAULT_CHUNKS)) addCand(vc.vaultId);
+      for (const [id, meta] of vaultMetaMap.entries()) {
+        if (meta.vaultNameMatched) addCand(id);
       }
-     }
-    }
-   }
-
-   let liveOcrResult = null;
-   if (bestLiveTarget) {
-    liveOcrResult = await analyzeImageById(bestLiveTarget.imgId, userId, bestLiveTarget.rawText, query);
-   }
-
-   for (const sec of messageSectionsToRender) {
-    const renderedMsgs = [];
-    for (const item of sec.items) {
-     let block = item.formatted;
-     for (const imgId of (item.attIds || [])) {
-      if (visionCache[imgId]) {
-       block += `\n [Cached Vision OCR (${imgId})]:\n${visionCache[imgId]}`;
-      } else if (bestLiveTarget && bestLiveTarget.imgId === imgId && liveOcrResult) {
-       block += `\n [Live Vision OCR (${imgId})]:\n${liveOcrResult}`;
+      for (const [id, meta] of vaultMetaMap.entries()) {
+        if (meta.isExplicitlyAttached) addCand(id);
       }
-     }
-     renderedMsgs.push(block);
-    }
-    results.push(`${sec.header}\n` + renderedMsgs.join("\n---\n"));
-   }
-
-   // Direct UUID fallback in case the image belongs to an unmatched/deleted chat
-   if (explicitUuid) {
-    const alreadyShown = messageSectionsToRender.some(sec =>
-     sec.items.some(item => (item.attIds || []).some(id => id.toLowerCase() === explicitUuid))
-    );
-    if (!alreadyShown) {
-     const cachedKey = Object.keys(visionCache).find(k => k.toLowerCase() === explicitUuid);
-     if (cachedKey) {
-      results.push(`=== DIRECT CACHED VISION OCR (${cachedKey}) ===\n${visionCache[cachedKey]}`);
-     } else if (!bestLiveTarget) {
-      const directDesc = await analyzeImageById(explicitUuid, userId, "", query);
-      if (directDesc) {
-       results.push(`=== DIRECT VISION OCR (${explicitUuid}) ===\n${directDesc}`);
+      if (candidateVaultIds.length === 0) {
+        for (const v of vaultsToSearch.slice(0, 3)) addCand(v.id);
       }
-     }
+
+      const bridgedChatIds = new Set();
+      let cachedChatsList = null;
+      let bridgedCount = 0;
+      let bridgeAttempts = 0;
+      const imgKws = activeVaultKws.length > 0 ? activeVaultKws : keywords;
+
+      for (const vId of candidateVaultIds) {
+        if (bridgedCount >= 3 || bridgeAttempts >= 6) break;
+        const meta = vaultMetaMap.get(vId);
+        if (!meta) continue;
+
+        let bridge = resolveVaultSourceChatId(meta.summary, meta.fullVault, []);
+        if (!bridge) {
+          if (cachedChatsList === null) cachedChatsList = await listUserChatsSafe(userId);
+          bridge = resolveVaultSourceChatId(meta.summary, meta.fullVault, cachedChatsList);
+        }
+        if (!bridge?.chatId || bridge.chatId === chatId || interlinkedChatIds.has(bridge.chatId) || bridgedChatIds.has(bridge.chatId)) continue;
+
+        bridgedChatIds.add(bridge.chatId);
+        bridgeAttempts++;
+
+        let chatMessages = [];
+        try {
+          const rawMsgs = await spindle.chat.getMessages(bridge.chatId, userId);
+          chatMessages = Array.isArray(rawMsgs) ? rawMsgs : (rawMsgs?.messages || rawMsgs?.data || []);
+        } catch (err) {
+          console.warn("Vault-bridge getMessages failed:", err.message);
+          continue;
+        }
+
+        const topItems = collectMatchedChatMessages(chatMessages, query, imgKws, isImgQuery, explicitUuid, true, meta.vaultNameMatched);
+        if (topItems.length > 0) {
+          bridgedCount++;
+          const hasChunkHit = vaultCandidates.some(vc => vc.vaultId === vId);
+          messageSectionsToRender.push({
+            header: `=== VAULT-BRIDGED IMAGES (${meta.vaultLabel} -> Chat: ${bridge.chatId} via ${bridge.method}) ===`,
+            items: topItems,
+            priorityBonus: (meta.vaultNameMatched ? 2 : 0) + (hasChunkHit ? 2 : 0)
+          });
+        }
+      }
     }
-   }
-  }
+
+    // Global Vision OCR prioritization: at most 1 live scan per turn (UUID > Score > Newest)
+    if (messageSectionsToRender.length > 0 || explicitUuid) {
+      const visionCache = await getVisionCacheMap(userId);
+      let bestLiveTarget = null;
+
+      for (const sec of messageSectionsToRender) {
+        for (const item of sec.items) {
+          for (const imgId of (item.attIds || [])) {
+            if (visionCache[imgId]) continue;
+            const isExactUuid = Boolean(explicitUuid && imgId.toLowerCase() === explicitUuid);
+            if (!isImgQuery && !isExactUuid) continue;
+
+            const cand = {
+              imgId,
+              rawText: item.rawText,
+              isExactUuid,
+              score: item.score + (sec.priorityBonus || 0),
+              timestampMs: item.timestampMs || 0,
+              idx: item.idx
+            };
+
+            if (
+              !bestLiveTarget ||
+              (cand.isExactUuid && !bestLiveTarget.isExactUuid) ||
+              (cand.isExactUuid === bestLiveTarget.isExactUuid && (
+                cand.score > bestLiveTarget.score ||
+                (cand.score === bestLiveTarget.score && (
+                  cand.timestampMs > bestLiveTarget.timestampMs ||
+                  (cand.timestampMs === bestLiveTarget.timestampMs && cand.idx > bestLiveTarget.idx)
+                ))
+              ))
+            ) {
+              bestLiveTarget = cand;
+            }
+          }
+        }
+      }
+
+      let liveOcrResult = null;
+      if (bestLiveTarget) {
+        liveOcrResult = await analyzeImageById(bestLiveTarget.imgId, userId, bestLiveTarget.rawText, query);
+      }
+
+      for (const sec of messageSectionsToRender) {
+        const renderedMsgs = [];
+        for (const item of sec.items) {
+          let block = item.formatted;
+          for (const imgId of (item.attIds || [])) {
+            if (visionCache[imgId]) {
+              block += `\n [Cached Vision OCR (${imgId})]:\n${visionCache[imgId]}`;
+            } else if (bestLiveTarget && bestLiveTarget.imgId === imgId && liveOcrResult) {
+              block += `\n [Live Vision OCR (${imgId})]:\n${liveOcrResult}`;
+            }
+          }
+          renderedMsgs.push(block);
+        }
+        results.push(`${sec.header}\n` + renderedMsgs.join("\n---\n"));
+      }
+
+      // Direct UUID fallback in case the image belongs to an unmatched/deleted chat
+      if (explicitUuid) {
+        const alreadyShown = messageSectionsToRender.some(sec =>
+          sec.items.some(item => (item.attIds || []).some(id => id.toLowerCase() === explicitUuid))
+        );
+        if (!alreadyShown) {
+          const cachedKey = Object.keys(visionCache).find(k => k.toLowerCase() === explicitUuid);
+          if (cachedKey) {
+            results.push(`=== DIRECT CACHED VISION OCR (${cachedKey}) ===\n${visionCache[cachedKey]}`);
+          } else if (!bestLiveTarget) {
+            const directDesc = await analyzeImageById(explicitUuid, userId, "", query);
+            if (directDesc) {
+              results.push(`=== DIRECT VISION OCR (${explicitUuid}) ===\n${directDesc}`);
+            }
+          }
+        }
+      }
+    }
 
     if (results.length <= 1) {
       return `${results[0]}\nNo matching memories found for "${query}".`;
